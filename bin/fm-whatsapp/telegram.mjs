@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readJson, readStoredRecord, queuedJobShape, writeJson, privateDirectory, sha256, epoch, validText, parseRequest, PREFIX, sameRoute, plainRecord,
   truncateText, outboundOrder, REMOTE_HELP } from './core.mjs';
-import { MEDIA_LIMITS, inboundKind, inboundName, positiveDimension, stageInboundMedia, inboundMediaText } from './media.mjs';
+import { MEDIA_LIMITS, HTML_MIME, inboundKind, inboundName, inboundHtmlDocument, positiveDimension, stageInboundMedia,
+  inboundMediaText } from './media.mjs';
 
 // Telegram's Bot API serves downloads of at most 20 MB; every local limit is lower.
 const FILE_ID = /^[A-Za-z0-9_-]{1,256}$/;
@@ -197,7 +198,17 @@ function telegramMedia(message) {
     return { kind: 'image', mime: 'image/jpeg', fileId: best.file_id, size: best.file_size, duration: 0, name: `image-TG_${id}.jpg` };
   }
   if (field === 'document') {
-    const body = message.document, mime = String(body.mime_type ?? '').toLowerCase(), kind = inboundKind(mime);
+    const body = message.document;
+    if (body === null || typeof body !== 'object') return null;
+    // An HTML mockup is admitted only when its safe .html/.htm name and its
+    // text/html or generic declared type agree; it is staged as text/html and
+    // its payload must then prove to be text (see media.mjs).
+    if (inboundHtmlDocument(body.file_name, body.mime_type) === 'html') {
+      if (!FILE_ID.test(body.file_id ?? '') || !Number.isInteger(body.file_size) ||
+          body.file_size < 1 || body.file_size > MEDIA_LIMITS.document) return null;
+      return { kind: 'document', mime: HTML_MIME, fileId: body.file_id, size: body.file_size, duration: 0, name: body.file_name };
+    }
+    const mime = String(body.mime_type ?? '').toLowerCase(), kind = inboundKind(mime);
     if (!['image', 'document'].includes(kind) || !FILE_ID.test(body.file_id ?? '') || !Number.isInteger(body.file_size) ||
         body.file_size < 1 || body.file_size > MEDIA_LIMITS[kind]) return null;
     return { kind, mime, fileId: body.file_id, size: body.file_size, duration: 0, name: inboundName(body.file_name, `document-TG_${id}`) };
@@ -259,6 +270,9 @@ function mediaRejection(message) {
   const fallback = field === 'voice' ? 'audio/ogg' : field === 'video' || field === 'video_note' ? 'video/mp4' : '';
   const mime = String(body.mime_type ?? fallback).toLowerCase(), kind = inboundKind(mime);
   if (field === 'document') {
+    const html = inboundHtmlDocument(body.file_name, body.mime_type);
+    if (html === 'name') return 'html-name';
+    if (html === 'html') return Number.isInteger(body.file_size) && body.file_size > MEDIA_LIMITS.document ? 'too-large' : 'unsupported';
     if (mime.startsWith('audio/')) return 'audio-as-file';
     if (mime.startsWith('video/')) return 'video-as-file';
     if (!['image', 'document'].includes(kind)) return 'file-format';
@@ -298,7 +312,8 @@ const REJECTIONS = Object.freeze({
   'audio-as-file': 'Audio sent as a file is not accepted. Record a voice note, or send it as an audio track instead.',
   'video-format': 'That video format is not supported. Send an MP4, MOV or WebM clip.',
   'video-as-file': 'Video sent as a file is not accepted. Send it as a video instead.',
-  'file-format': 'That file type is not supported. Send a photo, or a PDF, plain text, CSV or JSON file.',
+  'file-format': 'That file type is not supported. Send a photo, or a PDF, plain text, CSV, JSON or HTML file.',
+  'html-name': 'HTML files are accepted only as a document with a plain .html or .htm file name. Rename it and send it again.',
   'too-large': `That attachment is over the local limit (voice ${megabytes(MEDIA_LIMITS.voice)}, images ${megabytes(MEDIA_LIMITS.image)}, ` +
     `files ${megabytes(MEDIA_LIMITS.document)}, video ${megabytes(MEDIA_LIMITS.video)}).`,
   'too-short': 'That recording is shorter than one second.',
