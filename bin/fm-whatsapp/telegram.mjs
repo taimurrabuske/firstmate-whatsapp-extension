@@ -24,6 +24,12 @@ export class TelegramFailure extends Error {
   constructor(message, stage) { super(message); this.stage = STAGE.test(stage ?? '') ? stage : 'unknown'; }
 }
 const timedOut = error => error?.name === 'TimeoutError';
+// Outbound attachment types. Images are sent inline with sendPhoto; the rest
+// (and an image Telegram refuses as a photo) go out with sendDocument.
+const PHOTO_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const DOCUMENT_MIME = new Set(['application/pdf', 'text/plain', 'text/csv', 'application/json']);
+// Only an explicit Bad Request refusal proves the photo was not delivered.
+const PHOTO_REFUSED = /^sendphoto-refused-400(-|$)/;
 
 // The person's reply after the final failed attempt says what actually happened:
 // a download failure kept nothing, a content mismatch was refused, and only a
@@ -139,17 +145,36 @@ export class TelegramClient {
       catch (error) { throw failed(timedOut(error) ? 'download-stream-timeout' : 'download-stream'); }
     })();
   }
+  /**
+   * Send text, or one already verified staged attachment with the text as its
+   * caption, to the paired private chat only. PNG, JPEG and WebP images go out
+   * as an inline photo; when Telegram explicitly refuses the photo (HTTP 400,
+   * for example unsupported dimensions) nothing was delivered, so the same
+   * bytes are retried once as a document. Any other photo failure (timeout,
+   * network, rate limit, server error) is left to the delivery journal's
+   * ordinary retry, so an ambiguous send is never doubled here.
+   */
   async send(text, attachment) {
     let result;
     if (attachment) {
-      if (!Buffer.isBuffer(attachment.data) || attachment.data.length > 15 * 1024 * 1024 ||
-          !attachment.data.length || !['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'text/plain', 'text/csv', 'application/json'].includes(attachment.mime) ||
+      const image = PHOTO_MIME.has(attachment.mime);
+      if (!Buffer.isBuffer(attachment.data) || attachment.data.length > (image ? MEDIA_LIMITS.image : MEDIA_LIMITS.document) ||
+          !attachment.data.length || !(image || DOCUMENT_MIME.has(attachment.mime)) ||
           typeof attachment.name !== 'string' || path.basename(attachment.name) !== attachment.name || /[\x00-\x1f]/.test(attachment.name)) throw new Error('invalid Telegram attachment');
-      const body = new FormData();
-      body.set('chat_id', this.config.chatId);
-      body.set('caption', truncateText(text, 1024));
-      body.set('document', new Blob([attachment.data], { type: attachment.mime }), attachment.name);
-      result = await this.call('sendDocument', body);
+      const upload = (method, field) => {
+        const body = new FormData();
+        body.set('chat_id', this.config.chatId);
+        body.set('caption', truncateText(text, 1024));
+        body.set(field, new Blob([attachment.data], { type: attachment.mime }), attachment.name);
+        return this.call(method, body);
+      };
+      if (image) {
+        try { result = await upload('sendPhoto', 'photo'); }
+        catch (error) {
+          if (!(error instanceof TelegramFailure) || !PHOTO_REFUSED.test(error.stage)) throw error;
+          result = await upload('sendDocument', 'document');
+        }
+      } else result = await upload('sendDocument', 'document');
     } else result = await this.call('sendMessage', { chat_id: this.config.chatId, text, link_preview_options: { is_disabled: true } });
     if (!Number.isSafeInteger(result?.message_id) || String(result.chat?.id) !== this.config.chatId) throw new Error('unconfirmed Telegram send');
     return `TG_${result.message_id}`;
