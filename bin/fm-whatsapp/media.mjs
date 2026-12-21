@@ -196,9 +196,16 @@ export function outboundContent(job, store) {
   return { document: { url: file }, mimetype: attachment.mime, fileName: attachment.name, caption };
 }
 
-/** Read verified bytes from one no-follow descriptor for non-Baileys transports. */
+/**
+ * Read verified bytes from one no-follow descriptor for non-Baileys transports.
+ * The staged attachment must still be bound to the queued job: the request it
+ * was staged for and the route it was staged on must be the job's own, so a
+ * hand-edited or replayed queue entry cannot attach another request's file.
+ */
 export function attachmentBytes(job, store) {
-  const attachment = job.attachment;
+  const attachment = job?.attachment;
+  if (!/^[a-f0-9]{64}$/.test(job?.requestKey ?? '') || attachment?.requestKey !== job.requestKey ||
+      !attachment.route || !job.route || !sameRoute(attachment.route, job.route)) throw new Error('staged attachment is not bound to this request');
   const file = verifyStaged(store, attachment), opened = regularOpen(file);
   try {
     if (opened.stat.size !== attachment.size || opened.stat.size > MEDIA_LIMITS[attachment.kind]) throw new Error('staged attachment changed');
