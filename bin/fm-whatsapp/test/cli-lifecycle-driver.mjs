@@ -3,6 +3,7 @@
 // from a process exit hook so results survive the CLI's own process.exit.
 // Usage: node --experimental-test-module-mocks cli-lifecycle-driver.mjs <scenario>
 import { mock } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +22,7 @@ if (scenario === 'stalled-reconnect') process.env.FM_WHATSAPP_CONNECT_STALL_MS =
 
 const summary = {
   scenario, timelineComplete: false, socketCount: 0, sent: 0, outbox: 0,
-  health: null, telegramHealth: null, telegramCalls: [], cliLogs: []
+  health: null, telegramHealth: null, telegramCalls: [], telegramSends: [], cliLogs: []
 };
 
 const trace = (...args) => process.stderr.write(`${args.map(String).join(' ')}\n`);
@@ -44,8 +45,10 @@ const store = new Store(home, path.join(base, 'delegate'));
 writeJson(store.file('identity.json'), { account: '15555550123@s.whatsapp.net', pairedAt: epoch() - 5000 });
 
 const telegramCalls = [];
-globalThis.fetch = async url => {
-  telegramCalls.push(String(url).replace(/bot[^/]+\//, 'bot**/').split('/').pop());
+globalThis.fetch = async (url, options) => {
+  const method = String(url).split('/').pop();
+  telegramCalls.push(method);
+  if (method === 'sendMessage') summary.telegramSends.push(JSON.parse(options.body));
   if (String(url).includes('getUpdates')) return { ok: true, text: async () => JSON.stringify({ ok: true, result: [] }) };
   return { ok: true, text: async () => JSON.stringify({ ok: true, result: { is_bot: true, id: 123456, message_id: 7, chat: { id: 1234 } } }) };
 };
@@ -58,8 +61,28 @@ if (scenario !== 'unconfigured') {
   fallbackRoute = telegramConfig(store).route;
 }
 store.enqueue('the answer text', { kind: 'reply', session: '', route: store.currentRoute(), fallbackRoute });
-// The outage predates the run start, so the fallback gate is already open.
-if (fallbackRoute) writeJson(store.file('telegram-offline.json'), { since: epoch() - 9999 });
+if (scenario === 'urgent') {
+  const cli = new URL('../cli.mjs', import.meta.url).pathname;
+  const notify = (...args) => spawnSync(process.execPath, [cli, 'notify', ...args], {
+    input: 'Nightly validation failed.\n', encoding: 'utf8', timeout: 5000
+  }).status;
+  fs.mkdirSync(path.join(code, 'bin'));
+  fs.writeFileSync(path.join(code, 'bin/fm-afk-contract.sh'), `
+    fm_afk_contract_path() { printf '%s/afk\\n' "$FM_STATE_OVERRIDE"; }
+  `);
+  writeJson(store.file('enabled.json'), { enabled: true });
+  summary.plainStatus = notify();
+  summary.extraArgStatus = notify('--urgent', '4567');
+  writeJson(store.file('enabled.json'), { enabled: false });
+  summary.disabledStatus = notify('--urgent');
+  summary.outboxBeforeUrgent = store.records('outbox').length;
+  writeJson(store.file('enabled.json'), { enabled: true });
+  summary.urgentStatus = notify('--urgent');
+  store.enqueue('Ended-session alert', { session: 'previous-away', route: store.currentRoute(), fallbackRoute });
+} else if (fallbackRoute) {
+  // The outage predates the run start, so the fallback gate is already open.
+  writeJson(store.file('telegram-offline.json'), { since: epoch() - 9999 });
+}
 
 let handlers = {};
 const makeWASocket = () => {
@@ -128,6 +151,9 @@ if (scenario === 'startup-qr') {
   await sleep(200);
   emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
   await sleep(4000);
+} else if (scenario === 'urgent') {
+  emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 401 } } } });
+  await sleep(3600); // first tick; the ordinary fallback delay has not elapsed
 } else if (scenario === 'token-blip') {
   // Explicitly configured fallback whose token file is unreadable at the exact
   // pairing moment; readable again before the next interval tick must deliver.

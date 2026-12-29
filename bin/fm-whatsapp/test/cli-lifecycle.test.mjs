@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connectionDisposition, connectStallMs, reconnectDelay } from '../cli.mjs';
 import { telegramConfigured } from '../telegram.mjs';
-import { Store, writeJson, readJson } from '../core.mjs';
+import { PREFIX, Store, writeJson, readJson } from '../core.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const driver = path.join(here, 'cli-lifecycle-driver.mjs');
@@ -39,6 +39,22 @@ test('run keeps a configured fallback serviced when the linked session is lost (
   assert.equal(summary.health?.connected, false);
   assert.equal(summary.sent, 1);
   assert.ok(summary.telegramCalls.includes('sendMessage'));
+});
+
+test('only explicit urgent notify reaches the paired Telegram chat while at the desk and WhatsApp is down', t => {
+  const { summary } = runLifecycle(t, 'urgent');
+  assert.equal(summary.plainStatus, 1);
+  assert.equal(summary.extraArgStatus, 1);
+  assert.equal(summary.disabledStatus, 1);
+  assert.equal(summary.outboxBeforeUrgent, 1, 'all refused commands leave the existing queue untouched');
+  assert.equal(summary.urgentStatus, 0);
+  assert.ok(summary.timelineComplete);
+  assert.equal(summary.health?.connected, false);
+  assert.equal(summary.telegramSends.length, 1);
+  assert.equal(String(summary.telegramSends[0].chat_id), '1234');
+  assert.equal(summary.telegramSends[0].text, `${PREFIX}Nightly validation failed.`);
+  assert.equal(summary.sent, 1);
+  assert.equal(summary.outbox, 1, 'ended-session alert expires; ordinary reply still waits for the fallback delay');
 });
 
 test('a transiently unreadable token file at the pairing moment never stops a configured fallback', t => {

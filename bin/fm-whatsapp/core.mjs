@@ -85,7 +85,10 @@ const queuedKey = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(va
 // Shape every live enqueue/pending writer has produced since the first release.
 // Scans that act on these fields (flush expiry, delivery) refuse to act on a
 // record they cannot fully understand; it is quarantined instead.
-export const queuedJobShape = value => plainRecord(value) && (value.kind === 'alert' || value.kind === 'reply') &&
+const outboundKind = (kind, session, route) => kind === 'alert' || kind === 'reply' ||
+  (kind === 'urgent' && session === '' && plainRecord(route) &&
+    typeof route.account === 'string' && typeof route.recipient === 'string');
+export const queuedJobShape = value => plainRecord(value) && outboundKind(value.kind, value.session, value.route) &&
   typeof value.text === 'string' && typeof value.session === 'string' && queuedKey(value.key) &&
   Number.isInteger(value.attempts) && Number.isInteger(value.next) && Number.isInteger(value.created);
 const pendingJobShape = value => plainRecord(value) && queuedKey(value.key) && typeof value.operation === 'string' &&
@@ -241,6 +244,10 @@ export class Store {
   }
   file(name) { return path.join(this.root, name); }
   records(name) { return fs.readdirSync(this.file(name)).filter(f => /^[a-f0-9]{64}\.json$/.test(f)).sort(); }
+  alertsEnabled() {
+    try { return readJson(this.file('enabled.json'))?.enabled === true; }
+    catch { return false; }
+  }
   incoming(key) { return readStoredRecord(this.root, this.file(`incoming/${key}.json`)).record; }
   markIncoming(key, now, request = {}) {
     // `reason` and `failure` are closed-vocabulary diagnostics (refusal reason, media failure stage), never message content.
@@ -280,7 +287,7 @@ export class Store {
   }
   enqueue(text, { kind = 'alert', session, id = crypto.randomUUID(), automatic = false, route, requestKey, event,
     sourceEvents, attachment, fallbackRoute, part = null, now = epoch() } = {}) {
-    if (!validText(text) || !['alert', 'reply'].includes(kind) || typeof session !== 'string') throw new Error('invalid outbound message');
+    if (!validText(text) || !outboundKind(kind, session, route) || typeof session !== 'string') throw new Error('invalid outbound message');
     const queueLock = this.file('queue.lock');
     try { fs.mkdirSync(queueLock, { mode: 0o700 }); }
     catch { throw new Error('queue busy or interrupted; retry or inspect queue.lock'); }
@@ -583,6 +590,7 @@ export class Bridge {
       if (job.part?.family && waitingFamilies.has(job.part.family)) continue;
       const location = this.store.file(`outbox/${name}`);
       if (job.route?.transport === 'telegram') continue;
+      if (job.kind === 'urgent' && !this.store.alertsEnabled()) continue;
       if (job.kind === 'alert' && (!gate.afk || job.session !== gate.session)) continue;
       if (job.kind === 'alert' && this.notificationPolicy && !this.notificationPolicy.allow(job, gate, this.clock())) continue;
       if (job.route && !sameRoute(job.route, { account: this.identity.account, recipient: (this.peer ?? this.identity).account })) {

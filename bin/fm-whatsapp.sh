@@ -4,7 +4,8 @@
 #        FM_HOME=/absolute/home fm-whatsapp.sh recipient +COUNTRYNUMBER|self
 #        FM_HOME=/absolute/home fm-whatsapp.sh run|status|doctor|notify|ping|enable|disable|help
 # `notify` reads bounded text on stdin and queues it for the enabled delegate's current
-# Firstmate AFK session. `run` serves only the configured private chat.
+# Firstmate AFK session; `notify --urgent` also works outside AFK.
+# `run` serves only the configured private chat.
 # `doctor` verifies the installation, private state, single-instance ownership,
 # queues, uncertain handoffs, adapter liveness and service-manager binding
 # without connecting and without changing anything. The Node CLI owns the exact
