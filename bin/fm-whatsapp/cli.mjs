@@ -38,7 +38,8 @@ const help = `Usage: FM_HOME=/absolute/home bin/fm-whatsapp.sh <command>
   voice-model remove NAME       Remove installed model NAME from private state.
   telegram-config <file> <id>    Pair optional fallback using a private token file and exact user ID.
   notify                         Queue stdin text for the enabled delegate's current AFK session.
-  enable                         Opt in to alerts while Firstmate is away (requires live bridge).
+  notify --urgent                Queue an alert even when not AFK; use paired Telegram if WhatsApp is down.
+  enable                         Opt in to AFK and urgent alerts (requires connected WhatsApp).
   disable                        Disable alerts; preserve credentials and saved notes.
   recipient +COUNTRYNUMBER|self   Select the one allowed chat (bridge must be stopped).
   ping                           Queue a connection-test greeting to the selected chat.
@@ -321,6 +322,8 @@ export function parseArgs(argv) {
     if (unknown.length) throw new Error('install accepts only --systemd and --dry-run');
     installSystemd = argv.includes('--systemd'); installDryRun = argv.includes('--dry-run'); argv = [];
   }
+  const urgent = command === 'notify' && argv.length === 1 && argv[0] === '--urgent';
+  if (urgent) argv.shift();
   if (command === 'progress' && argv.length === 2) [messageKey, progressState] = argv.splice(0);
   if (command === 'reply-file' && argv.length === 2) [messageKey, attachmentFile] = argv.splice(0);
   if (['summary', 'preferences'].includes(command) && argv.length) value = argv.splice(0).join(' ');
@@ -365,7 +368,7 @@ export function parseArgs(argv) {
       (command === 'preferences' && !value) || (command === 'telegram-config' && (!tokenFile || !userId)) ||
       (command === 'voice-config' && !voiceAction) || (command === 'voice-model' && !voiceModelAction) ||
       !['pair', 'run', 'status', 'doctor', 'install', 'notify', 'reply', 'progress', 'reply-file', 'summary', 'preferences', 'voice-status', 'voice-config', 'voice-model', 'telegram-config', 'enable', 'disable', 'recipient', 'ping', 'help', '--help'].includes(command)) throw new Error('invalid command; use help');
-  return { command, qrFile, recipient, messageKey, progressState, attachmentFile, value, tokenFile, userId, voiceAction, voicePaths, voiceModelAction, voiceModelName, installSystemd, installDryRun };
+  return { command, qrFile, recipient, messageKey, progressState, attachmentFile, value, tokenFile, userId, voiceAction, voicePaths, voiceModelAction, voiceModelName, installSystemd, installDryRun, urgent };
 }
 export function qrSvg(code) {
   const size = code.getModuleCount(), edge = size + 8;
@@ -382,7 +385,7 @@ function writeQr(file, text) {
 }
 async function main(argv) {
   process.umask(0o077);
-  const { command, qrFile, recipient, messageKey, progressState, attachmentFile, value, tokenFile, userId, voiceAction, voicePaths, voiceModelAction, voiceModelName, installSystemd, installDryRun } = parseArgs(argv);
+  const { command, qrFile, recipient, messageKey, progressState, attachmentFile, value, tokenFile, userId, voiceAction, voicePaths, voiceModelAction, voiceModelName, installSystemd, installDryRun, urgent } = parseArgs(argv);
   if (command === 'help' || command === '--help') { process.stdout.write(help); return; }
   const home = process.env.FM_HOME;
   if (!home || !path.isAbsolute(home)) throw new Error('set FM_HOME to an absolute operational home');
@@ -517,6 +520,11 @@ async function main(argv) {
       const queued = store.enqueue(caption, { kind: 'reply', session: '', route: attachment.route,
         requestKey: messageKey, attachment, fallbackRoute: receipt.fallbackRoute, id: `attachment:${messageKey}:${attachment.digest}:${caption}` });
       process.stdout.write(`queued ${queued}\n`); return;
+    }
+    if (urgent) {
+      if (!store.alertsEnabled()) throw new Error('the delegate must be enabled; nothing queued');
+      const key = store.enqueue(text, { kind: 'urgent', session: '', route: store.currentRoute(), fallbackRoute: optionalTelegram()?.route });
+      process.stdout.write(`queued ${key}\n`); return;
     }
     const current = validateSnapshot(await events());
     if (!current.afk) throw new Error('the delegate must be enabled and Firstmate away; nothing queued');

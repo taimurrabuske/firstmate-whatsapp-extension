@@ -59,7 +59,7 @@ In another terminal with the same environment, enable AFK notifications:
 ```
 
 Use Firstmate's ordinary AFK procedure to enter away mode.
-The extension requires a confirmed AFK record before sending automatic questions and other proactive alerts.
+The extension requires a confirmed AFK record before sending automatic questions and ordinary proactive alerts. The explicit `notify --urgent` command is the exception.
 Responses to an accepted phone request work with or without AFK mode.
 Its enablement is separate from Firstmate's stored `reach_channels: none` profile, which remains unchanged.
 It observes subsequent confirmed AFK sessions until disabled.
@@ -156,7 +156,13 @@ printf '%s\n' 'The simulation finished; the result meets the stated target.' |
 `reply` requires a published authenticated request on the current account, recipient, and Firstmate configuration.
 It refuses unknown message keys, uncertain handoffs, and route changes.
 Identical responses to the same request are deduplicated. For acknowledgement and progress, use `progress MESSAGE_KEY picked-up|working|waiting|failed` with detail on stdin. Use `reply` for the successful final result. Use `reply-file MESSAGE_KEY /absolute/report.pdf` to attach a requested plot or image (PNG/JPEG/WebP), PDF, CSV, or JSON file, followed by the final text reply. Never attach `.txt` or `.md` reports: deliver text and markdown reports as `reply` text converted to WhatsApp's supported subset (bold `*x*`, italics `_x_`, strikethrough `~x~`, backtick code, `-` bullets, numbered lists, `>` blockquotes; headers rewritten as bold lines, links flattened to `text (url)`, images/tables/horizontal rules rewritten or dropped), splitting long reports into ordered reply parts (1/N, 2/N, …) within the 3500-character reply cap; see the [delegate skill](skills/whatsapp-delegate/SKILL.md).
-Use `notify` for proactive messages during confirmed AFK sessions.
+Plain `notify` queues proactive messages only while the delegate is enabled and Firstmate is in a confirmed AFK session. For an urgent alert such as a failed nightly check, use:
+
+```bash
+printf '%s\n' 'Nightly validation failed.' | ./bin/fm-whatsapp.sh notify --urgent
+```
+
+The delegate must still be enabled. The alert is bound to the configured private chat and any paired Telegram fallback; the command takes no recipient argument. Urgent alerts do not require an AFK session or follow notification preferences. They do not grant approval or authority, and queueing does not confirm delivery.
 A result longer than one transport message is split deterministically into ordered, size-bounded parts on whole-character (never surrogate-pair or CRLF) boundaries; each part keeps a stable identity, so retries never duplicate, skip, or reorder a piece, and identical replays still deduplicate.
 
 Ordinary help/status/receipt replies work while the bridge is running, including outside AFK.
@@ -175,7 +181,7 @@ Start a private conversation with your bot from that user. Only that exact user/
 
 After a two-minute WhatsApp outage, newly queued responses with an explicitly bound Telegram fallback may be delivered there. Older unbound messages are held on their original route. Pairing or token changes cannot redirect old replies to a new recipient. Telegram continues running when WhatsApp requires re-pairing, provided the bridge already has an authenticated WhatsApp identity.
 Outbound delivery on both transports follows enqueue order (durable sequence, never filesystem hash order), so multi-part results and digest pages arrive in order across restarts and retries.
-That keep-alive decision reads only the durable local Telegram configuration, so a transiently unreadable token file cannot stop a configured fallback; failed deliveries are reported and retried instead. Proactive fallback alerts retain all AFK and preference gates. An unavailable report attachment backs off and retries like a failed send instead of stalling the fallback tick. Telegram's server receipt does not prove human readership; a crash after a send but before its local receipt can duplicate a message. No paid messaging feature is used. Telegram is **not activated** by installing the addon.
+That keep-alive decision reads only the durable local Telegram configuration, so a transiently unreadable token file cannot stop a configured fallback; failed deliveries are reported and retried instead. Ordinary proactive fallback alerts retain all AFK and preference gates. When WhatsApp is down, `notify --urgent` is eligible for the paired Telegram fallback on the next delivery pass without waiting two minutes. An unavailable report attachment backs off and retries like a failed send instead of stalling the fallback tick. Telegram's server receipt does not prove human readership; a crash after a send but before its local receipt can duplicate a message. No paid messaging feature is used. Telegram is **not activated** by installing the addon.
 
 ## Private state and lifecycle
 
@@ -186,7 +192,7 @@ The extension binds its state to one Firstmate home to prevent accidental reuse.
 Directories are mode 700 and state files mode 600.
 Never commit or share these files.
 
-`disable` stops automatic AFK notification eligibility; stop `run` with Ctrl-C to stop all bridge traffic.
+`disable` stops automatic AFK notification eligibility and prevents urgent alerts from being queued or delivered while disabled; stop `run` with Ctrl-C to stop all bridge traffic.
 Stopping preserves the linked session; unlink it from the phone to revoke it.
 The runtime can be supervised by an existing process manager using the same explicit environment.
 Do not launch a second copy against the same state directory.

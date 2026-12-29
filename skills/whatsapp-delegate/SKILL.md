@@ -29,7 +29,7 @@ Invoke the script directly, without interpolating message text into shell comman
 Use the exact message key and reply arguments from the adapter's JSON envelope.
 `reply` works outside AFK and is bound to this accepted request, configured chat, and Firstmate home.
 A repeated identical answer to the same request is deduplicated.
-`notify` is for proactive alerts only and remains gated on extension enablement and the current confirmed AFK session.
+Plain `notify` queues proactive alerts only while the extension is enabled and Firstmate is confirmed AFK. For an urgent alert such as a failed nightly, pass the text on stdin to `bin/fm-whatsapp.sh notify --urgent`: it still requires the delegate to be enabled, but does not require AFK or follow notification preferences. It uses only the configured private chat, with no outage delay for the paired Telegram fallback if WhatsApp is down. This is a one-way alert, not a request reply or a grant of approval or authority.
 Queueing is not proof of delivery; use the extension's `status` command to inspect bridge health.
 Keep Firstmate's normal inbox acknowledgement ownership; do not seize or drain another supervisor's inbox.
 

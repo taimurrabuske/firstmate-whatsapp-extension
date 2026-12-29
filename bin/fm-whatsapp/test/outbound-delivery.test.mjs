@@ -190,6 +190,21 @@ test('only proactive alerts expire with their session; replies and queued work a
   assert.equal(readJson(f.store.file('expired.json')).length, 1);
 });
 
+test('WhatsApp urgent alerts require enablement but no away session', async t => {
+  const f = whatsappFixture(t);
+  const key = f.store.enqueue('Nightly failed', { kind: 'urgent', session: '', route: f.store.currentRoute() });
+  f.snapshot.afk = false;
+  f.snapshot.session = '';
+  writeJson(f.store.file('enabled.json'), { enabled: false });
+  await f.bridge.flush();
+  assert.equal(f.calls.sent.length, 0);
+  assert.ok(readJson(f.store.file(`outbox/${key}.json`)));
+  writeJson(f.store.file('enabled.json'), { enabled: true });
+  await f.bridge.flush();
+  assert.equal(f.calls.sent.length, 1);
+  assert.ok(readJson(f.store.file(`sent/${key}.json`)));
+});
+
 test('quoted-reply context is provable while the receipt is retained and degrades safely after expiry', async t => {
   const f = whatsappFixture(t);
   f.store.enqueue('Pick the flag name.', { session: 'away-1', id: 'EV6' });
@@ -318,6 +333,26 @@ test('unavailable telegram attachment backs off persistently instead of stalling
   assert.equal(f.sends.length, 1);
   assert.equal(f.sends[0].attachment, 'report.txt');
   assert.equal(f.store.records('outbox').length, 0);
+});
+
+test('urgent Telegram fallback still requires enablement and the original paired route', async t => {
+  const f = telegramFixture(t);
+  const route = f.store.currentRoute();
+  const key = f.store.enqueue('Bound alert', { kind: 'urgent', session: '', route, fallbackRoute: f.route });
+  const foreign = f.store.enqueue('Foreign alert', { kind: 'urgent', session: '', route,
+    fallbackRoute: { ...f.route, recipient: 'telegram:5678' } });
+  const atDesk = { afk: false, session: '' };
+  writeJson(f.store.file('enabled.json'), { enabled: false });
+  await f.delegate.tick({ connected: false }, atDesk);
+  assert.equal(f.sends.length, 0);
+  writeJson(f.store.file('enabled.json'), { enabled: true });
+  await f.delegate.tick({ connected: true }, atDesk);
+  assert.equal(f.sends.length, 0);
+  await f.delegate.tick({ connected: false }, atDesk); // no outage delay for urgent alerts
+  assert.deepEqual(f.store.records('sent'), [`${key}.json`]);
+  await f.delegate.tick({ connected: false }, atDesk);
+  assert.equal(f.sends.length, 1);
+  assert.deepEqual(f.store.records('outbox'), [`${foreign}.json`]);
 });
 
 test('telegram keeps foreign-route jobs unsent across a restart while bound work flows', async t => {

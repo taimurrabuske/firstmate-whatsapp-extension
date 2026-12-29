@@ -514,9 +514,11 @@ export class TelegramDelegate {
         }
         if (job.part?.family && waitingFamilies.has(job.part.family)) continue;
         const file = this.store.file(`outbox/${name}`);
+        const urgent = job.kind === 'urgent';
+        if (urgent && !this.store.alertsEnabled()) continue;
         const direct = job.route?.transport === 'telegram';
         if (direct ? !sameRoute(job.route, config.route) :
-          (whatsapp.connected || this.clock() - offline.since < config.fallbackAfterSeconds ||
+          (whatsapp.connected || (!urgent && this.clock() - offline.since < config.fallbackAfterSeconds) ||
            !sameRoute(job.fallbackRoute, config.route) || !sameRoute(config.whatsappRoute, this.store.currentRoute()) ||
            (job.route && !sameRoute(job.route, this.store.currentRoute())))) continue;
         if (job.kind === 'alert' && (!snapshot.afk || job.session !== snapshot.session || !this.notificationAllowed(job, snapshot, this.clock()))) continue;
